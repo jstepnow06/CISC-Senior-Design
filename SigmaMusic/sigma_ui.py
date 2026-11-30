@@ -150,13 +150,13 @@ class frontPage(ctk.CTkFrame):
         self.welcome_label.place(relx=0.5, rely=0.25, anchor="center")
 
         #Button to move on to second page
-        self.btn = ctk.CTkButton(self,
-            text = "Get Started",
-            command = lambda: controller.show_page(secondPage), #REPLACE secondPage WITH NEW PAGE NAME
-            **BUTTON_STYLE
-        )
-        self.btn.grid(row=1, column=0, padx=20, pady=15)
-        self.btn.place(relx=0.5, rely=0.75, anchor="center")
+        #self.btn = ctk.CTkButton(self,
+        #    text = "Get Started",
+        #    command = lambda: controller.show_page(secondPage), #REPLACE secondPage WITH NEW PAGE NAME
+        #    **BUTTON_STYLE
+        #)
+        #self.btn.grid(row=1, column=0, padx=20, pady=15)
+        #self.btn.place(relx=0.5, rely=0.75, anchor="center")
 
     #Modifies the size of the background image based on previously defined scale
     def _resize_image(self, event) -> None:
