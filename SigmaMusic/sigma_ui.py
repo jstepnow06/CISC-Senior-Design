@@ -332,7 +332,7 @@ class secondPage(ctk.CTkFrame): #REMINDER: CHANGE PAGE NAME
         self.upload_btn.configure(state="normal")
         self.process_btn.configure(state="normal")
         if isinstance(self.result, Path):
-            self.controller.show_pdf(self.result)
+            self.controller.show_pdf(self.result, self)
         else:
             self.label.configure(text=self.result)
             
@@ -365,6 +365,7 @@ class pdfPage(ctk.CTkFrame):
             sticky="nsew",
         )
         self.viewer.bind("<Configure>", self._on_viewer_resize)
+        self.return_page = secondPage
 
         self.navigation_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.navigation_frame.place(relx=0.5, rely=1.0, y=-15, anchor="s")
@@ -382,7 +383,7 @@ class pdfPage(ctk.CTkFrame):
         self.back_btn = ctk.CTkButton(
             self,
             text="Process Another Audio File",
-            command=lambda: controller.show_page(secondPage),
+            command=lambda: controller.show_page(self.return_page),
             **BUTTON_STYLE
         )
         self.back_btn.grid(row=2, column=0, padx=20, pady=15, sticky="w")
@@ -620,6 +621,8 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
         second_page = self.pages.get(secondPage)
         if second_page is not None:
             second_page.player_frame.close()
+        for project_page in self.project_pages.values():
+            project_page.player_frame.close()
         pdf_page = self.pages.get(pdfPage)
         if pdf_page is not None and pdf_page.document is not None:
             pdf_page.document.close()
@@ -641,7 +644,7 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
     def create_project(self):
         self.project_count += 1
         project_name = f"Project {self.project_count}"
-        project_page = ctk.CTkFrame(self.page_container)
+        project_page = secondPage(parent=self.page_container, controller=self)
         project_page.grid(row=0, column=0, sticky="nsew")
         self.project_pages[project_name] = project_page
 
@@ -656,9 +659,10 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
 
         self.show_page(project_page)
 
-    def show_pdf(self, pdf_path):
+    def show_pdf(self, pdf_path, return_page=secondPage):
         pdf_page = self.pages[pdfPage]
         pdf_page.load_pdf(pdf_path)
+        pdf_page.return_page = return_page
         self.show_page(pdfPage)
 
     def toggle_menu(self):
