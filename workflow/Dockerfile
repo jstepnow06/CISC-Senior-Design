@@ -2,7 +2,7 @@
 FROM python:3.13-slim
 
 #installs required packages and the ffmpeg tools (for processing and converting audio/video files)
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
  
 #sets working directory
