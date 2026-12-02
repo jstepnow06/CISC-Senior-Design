@@ -16,6 +16,63 @@ import pyaudio
 import numpy as np
 import matplotlib.pyplot as plt
 #Listen to audio
+
+def audioCalibration():
+    p = pyaudio.PyAudio()
+    sample_rate = 44100
+    chunk_size = 1024
+    Window = int(0.05 * sample_rate)
+    bounds = [20, 1000]
+
+    audio_buffer = np.array([], dtype=np.float32)
+    stream = p.open(
+        format=pyaudio.paFloat32,
+        channels=1,
+        rate=sample_rate,
+        input=True,
+        frames_per_buffer=chunk_size
+    )
+
+    print("Listening... press Ctrl+C to stop")
+    c = 0
+    try:
+        while True:
+            data = stream.read(
+                chunk_size,
+                exception_on_overflow=False
+            )
+
+            audio_data = np.frombuffer(
+                data,
+                dtype=np.float32
+            )
+
+            audio_buffer = np.concatenate(
+                (audio_buffer, audio_data)
+            )
+
+            if len(audio_buffer) >= Window:
+
+                # Use the most recent 50 ms
+                segment = audio_buffer[-Window:]
+
+    except KeyboardInterrupt:
+        print("\nRecording stopped.")
+
+    finally:
+        stream.stop_stream()
+        stream.close()
+        p.terminate()
+    # Combine all recorded chunks into one array
+    if audio_chunks:
+        audio = np.concatenate(audio_chunks)
+    max_sine = max(audio)
+    mult = 0.75 / max_sine
+    print(mult)
+    if mult < 1:
+        mult = 1
+    return mult
+
 def tuning():
     p = pyaudio.PyAudio()
     sample_rate = 44100
@@ -54,6 +111,7 @@ def tuning():
 
                 # Use the most recent 50 ms
                 segment = audio_buffer[-Window:]
+                segment = segment * mult
 
                 pitch = PitchDetect(
                     segment,
@@ -265,4 +323,6 @@ def main():
             #print(PitchDetect(audio, Window, i * 4410, 44100, bounds))
             #print(f"Time: {i / 10:.1f} seconds")
             pass
+mult = audioCalibration()
+# 
 tuning()
