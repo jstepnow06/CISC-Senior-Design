@@ -3,16 +3,18 @@ import json
 import os
 import subprocess
 import sys #for running the pipeline scripts
+import threading
 import shutil
 import customtkinter as ctk
 from PIL import Image
-import threading 
 from tkinter import filedialog #for working with files on system
 import fitz
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 from audio_player import AudioPlayer
 from styles import BUTTON_STYLE, LABEL_STYLE
+import numpy as np
+import pyaudio
 
 
 #for dino loading screen
@@ -28,8 +30,30 @@ FFMPEG_BIN = Path(__file__).resolve().parent.parent / "ffmpeg" / "bin" # torchco
 BACKGROUND_SCALE = 0.7
 
 
-import multiprocessing
-import webview
+# ---------------------------------------------------------------------------
+# Pitch detection helpers (used by the tuning page)
+# ---------------------------------------------------------------------------
+def detect_pitch(segment, sample_rate, min_lag=20, max_lag=1000):
+    """Lag-difference pitch detection, returns Hz."""
+    lags = np.arange(min_lag, max_lag)
+    # mean (not sum) so large lags with fewer samples aren't unfairly favored
+    diff = np.array([np.mean((segment[:-lag] - segment[lag:]) ** 2) for lag in lags])
+
+    # take the first dip near the minimum rather than the global min,
+    # which avoids jumping down an octave to a multiple of the period
+    threshold = diff.min() + 0.15 * (diff.mean() - diff.min())
+    i = int(np.argmax(diff <= threshold))
+    while i + 1 < len(diff) and diff[i + 1] < diff[i]:
+        i += 1
+    return sample_rate / lags[i]
+
+
+def hz_to_note(hz):
+    notes = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    if hz <= 0:
+        return None
+    midi = round(69 + 12 * np.log2(hz / 440))
+    return f"{notes[midi % 12]}{(midi // 12) - 1}"
 
 # Launches the HTML Dino game in a separate Chromium-backed window
 def launch_dino_html(html_path_str, x = None, y = None):
@@ -172,6 +196,137 @@ class frontPage(ctk.CTkFrame):
             size=(max(1, width), max(1, height))
         )
 
+
+class tunePage(ctk.CTkFrame):
+    SAMPLE_RATE = 44100
+    CHUNK = 1024
+    WINDOW = 4096          # ~93 ms of audio, enough for low guitar/bass notes
+    SILENCE_RMS = 0.01     # below this volume, show "--"
+
+    def __init__(self, parent, controller):
+        super().__init__(parent)
+        self.controller = controller
+
+        self.listening = False
+        self.stop_event = threading.Event()
+        self.thread = None
+        self.latest = (None, None)   # (note, hz) written by the audio thread
+        self.error = None
+
+        self.grid_columnconfigure(0, weight=1)
+        for row in range(5):
+            self.grid_rowconfigure(row, weight=1)
+
+        self.label = ctk.CTkLabel(self, text="Tune Your Instrument", **LABEL_STYLE)
+        self.label.grid(row=0, column=0, padx=20, pady=20, sticky="s")
+
+        self.note_label = ctk.CTkLabel(self, text="--", font=("Arial", 96, "bold"))
+        self.note_label.grid(row=1, column=0, padx=20, pady=10)
+
+        self.hz_label = ctk.CTkLabel(self, text="", font=("Arial", 20))
+        self.hz_label.grid(row=2, column=0, padx=20, pady=(0, 10), sticky="n")
+
+        self.listen_btn = ctk.CTkButton(
+            self,
+            text="Start Listening",
+            command=self.toggle_listening,
+            **BUTTON_STYLE
+        )
+        self.listen_btn.grid(row=3, column=0, padx=20, pady=10)
+
+        self.home_btn = ctk.CTkButton(
+            self,
+            text="Go Back Home",
+            command=self.go_home,
+            **BUTTON_STYLE
+        )
+        self.home_btn.grid(row=4, column=0, padx=20, pady=10, sticky="n")
+
+    def go_home(self):
+        self.stop_listening()
+        self.controller.show_page(frontPage)
+
+    def toggle_listening(self):
+        if self.listening:
+            self.stop_listening()
+        else:
+            self.start_listening()
+
+    def start_listening(self):
+        self.error = None
+        self.latest = (None, None)
+        self.stop_event.clear()
+        self.listening = True
+        self.listen_btn.configure(text="Stop Listening")
+        self.thread = threading.Thread(target=self._listen_loop, daemon=True)
+        self.thread.start()
+        self._update_display()
+
+    def stop_listening(self):
+        if not self.listening:
+            return
+        self.listening = False
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=1)
+        self.listen_btn.configure(text="Start Listening")
+        self.note_label.configure(text="--")
+        self.hz_label.configure(text="")
+
+    # runs in a background thread; never touch tkinter widgets in here
+    def _listen_loop(self):
+        p = pyaudio.PyAudio()
+        stream = None
+        try:
+            stream = p.open(
+                format=pyaudio.paFloat32,
+                channels=1,
+                rate=self.SAMPLE_RATE,
+                input=True,
+                frames_per_buffer=self.CHUNK,
+            )
+            buffer = np.zeros(self.WINDOW, dtype=np.float32)
+            while not self.stop_event.is_set():
+                data = stream.read(self.CHUNK, exception_on_overflow=False)
+                chunk = np.frombuffer(data, dtype=np.float32)
+                buffer = np.concatenate((buffer, chunk))[-self.WINDOW:]
+
+                rms = float(np.sqrt(np.mean(buffer ** 2)))
+                if rms < self.SILENCE_RMS:
+                    self.latest = (None, None)
+                    continue
+
+                hz = detect_pitch(buffer, self.SAMPLE_RATE)
+                self.latest = (hz_to_note(hz), hz)
+        except Exception as exc:
+            self.error = f"Microphone error: {exc}"
+        finally:
+            if stream is not None:
+                stream.stop_stream()
+                stream.close()
+            p.terminate()
+
+    # runs on the tkinter thread, polls what the audio thread found
+    def _update_display(self):
+        if not self.listening:
+            return
+        if self.error:
+            self.note_label.configure(text="--")
+            self.hz_label.configure(text=self.error)
+            self.listening = False
+            self.listen_btn.configure(text="Start Listening")
+            return
+
+        note, hz = self.latest
+        if note is None:
+            self.note_label.configure(text="--")
+            self.hz_label.configure(text="")
+        else:
+            self.note_label.configure(text=note)
+            self.hz_label.configure(text=f"{hz:.1f} Hz")
+        self.after(50, self._update_display)
+
+
 # template for page to be switched into and from
 class secondPage(ctk.CTkFrame): #REMINDER: CHANGE PAGE NAME 
     #self here just refers to itself; it's own page/class
@@ -192,6 +347,22 @@ class secondPage(ctk.CTkFrame): #REMINDER: CHANGE PAGE NAME
         self.logo_label = ctk.CTkLabel(self, image=self.logo_image, text="")
         self.logo_label.grid(row=0, column=0, columnspan=2, padx=20, pady=(16, 0))
 
+        # Button to go back to the front page
+        self.btn = ctk.CTkButton(
+            self, 
+            text="Go Back Home", 
+            command=lambda: controller.show_page(frontPage),
+            **BUTTON_STYLE
+        )
+        self.btn.grid(row=1, column=0, padx=20, pady=10, sticky="n")
+
+        self.btn = ctk.CTkButton(
+                    self, 
+                    text="Go to tuning page", 
+                    command=lambda: controller.show_page(frontPage),
+                    **BUTTON_STYLE
+                )
+        self.btn.grid(row=1, column=0, padx=20, pady=10, sticky="n")
         self.label = ctk.CTkLabel(self, text="Upload Audio To Begin", **LABEL_STYLE)
         self.label.grid(row=1, column=0, columnspan=2, padx=20, pady=20, sticky="s")
 
@@ -218,6 +389,10 @@ class secondPage(ctk.CTkFrame): #REMINDER: CHANGE PAGE NAME
         self.selected_file = None
         self.result = None
         self.controller = controller
+
+
+
+
 
     def on_show(self):
         self.label.configure(text="Upload Audio To Begin")
@@ -497,8 +672,6 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
         #screen width and height for page/widget size use later
         screen_width = self.winfo_screenwidth()
         screen_height = self.winfo_screenheight()
-        #screen_width = root_tk.winfo_screenwidth()
-        #screen_height = root_tk.winfo_screenheight()
         
         width = int(screen_width * 0.6)
         height = int(screen_height * 0.6)
@@ -533,7 +706,7 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
         )
         self.menu.grid_columnconfigure(0, weight=1)
         self.menu.grid_columnconfigure(1, weight=0)
-        self.menu.grid_rowconfigure(3, weight=1)
+        self.menu.grid_rowconfigure(4, weight=1)
         self.menu_open = False
         self.menu_animating = False
         self.menu_animation_steps = 15
@@ -584,7 +757,21 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
             **BUTTON_STYLE,
         )
         self.new_project_button.grid(
+            row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=8
+        )
+
+        self.new_project_button.grid(
             row=2, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 8)
+        )
+
+        self.tune_button = ctk.CTkButton(
+            self.menu,
+            text="Tune Your Instrument",
+            command=lambda: self.show_page(tunePage),
+            **BUTTON_STYLE,
+        )
+        self.tune_button.grid(
+            row=3, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 8)
         )
 
         self.project_list = ctk.CTkScrollableFrame(
@@ -593,7 +780,7 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
             corner_radius=0,
         )
         self.project_list.grid(
-            row=3, column=0, columnspan=2, sticky="nsew", padx=8, pady=(0, 8)
+            row=4, column=0, columnspan=2, sticky="nsew", padx=8, pady=(0, 8)
         )
 
         self.project_pages = {}
@@ -605,7 +792,7 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
 
         # placing all pages onto grid 
         # IMPORTANT: WHEN ADDING NEW PAGES, ADD THEM TO THIS LIST BELOW
-        for PageClass in (frontPage, secondPage, pdfPage, loadingPage):
+        for PageClass in (frontPage, secondPage, pdfPage, loadingPage, tunePage):
             #when creating the pages, parent is the container CTkFrame they are contained in
             #In controller = self, the controller is reffering to the App class itself (root)
             page_instance = PageClass(parent=container, controller=self)
@@ -618,6 +805,9 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
         self.show_page(frontPage)
 
     def close_app(self):
+        tune_page = self.pages.get(tunePage)
+        if tune_page is not None:
+            tune_page.stop_listening()
         second_page = self.pages.get(secondPage)
         if second_page is not None:
             second_page.player_frame.close()
@@ -630,6 +820,11 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
 
     #command for changing/showing a page onto the front of the grid
     def show_page(self, page_class):
+        # stop the mic if we navigate away from the tuning page
+        tune_page = self.pages.get(tunePage)
+        if tune_page is not None and page_class is not tunePage:
+            tune_page.stop_listening()
+
         page = self.pages[page_class] if page_class in self.pages else page_class
         page.tkraise() #lifts that frame (page) into the top layer
 
@@ -706,10 +901,6 @@ class App(ctk.CTk): #will hold rest of the CTkFrames (pages), functionally like 
             lambda: self.animate_menu(opening, step + 1),
         )
 
-
-
-
-        
 
 if __name__ == "__main__":  # only not true important if this file is imported into another
     app = App()
