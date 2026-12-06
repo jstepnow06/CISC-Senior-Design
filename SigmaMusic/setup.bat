@@ -44,11 +44,11 @@ echo Detecting GPU support...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$gpu = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match 'NVIDIA' }; if ($gpu) { exit 0 } else { exit 1 }" >nul 2>&1
 if errorlevel 1 (
     echo No NVIDIA GPU detected. Installing CPU-only PyTorch...
-    "%PYTHON%" -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+    "%PYTHON%" -m pip install torch torchcodec --index-url https://download.pytorch.org/whl/cpu
     if errorlevel 1 exit /b 1
 ) else (
     echo NVIDIA GPU detected. Installing CUDA-enabled PyTorch...
-    "%PYTHON%" -m pip install torch --index-url https://download.pytorch.org/whl/cu132
+    "%PYTHON%" -m pip install torch torchcodec --index-url https://download.pytorch.org/whl/cu132
     if errorlevel 1 exit /b 1
 )
 
