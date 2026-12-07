@@ -5,7 +5,7 @@ or composition
 ## Features
 - **Audio-to-Notation Transcription:** Automatically detects pitches and note durations from audio files and generates sheet music.
 - **Tuning & Practice Support:** Helps musicians verify pitch accuracy and learn melodies note-by-note.
-- **Exportable Sheet Music:** Saves generated notation as `[PDF / MusicXML / MIDI / PNG]` for viewing or editing in notation software (like MuseScore).
+- **Exportable Sheet Music:** Saves generated notation as `[PDF]` for viewing or editing in notation software (like MuseScore).
 
 ## Supported Audio & Musical Scope
 - **Input Formats:** '.wav', '.mp3' 
@@ -20,21 +20,48 @@ or composition
    git clone https://github.com/jstepnow06/CISC-Senior-Design.git
    cd CISC-Senior-Design/SigmaMusic
    ```
-2. Install dependencies:
+
+## HOW TO USE
+
+    1. Install dependencies:
     <While inside of SigmaMusic Folder> run the following command
     ```powershell
         ./setup.bat 
     ```
 
-## HOW TO USE
-
+    2. To run the program: 
     ```powershell
         cd SigmaMusic
         ./run_app.bat
     ```
 
-## Contributors
+    How to use the app:
 
+        Creating Project (entire songs):
+            -Open left sidebar (3 lines button)
+            -Click New Project --> then click onto the project created
+            -Upload audio file of recorded playing
+            -Click Process audio --> once processed you can optionall save as pdf
+        
+        Tuning Instrument:
+            -Open left sidebar (3 lines button)
+            -Click Tune Instrument
+            -Click "Start Listening" button
+            -Playing into you connect microphone, it will display the note you are currently playing
+
+
+
+
+## Contributors
+    Jacob Lundberg
+
+    Brayan Hernandez
+
+    Joseph Stepnowski
+
+    Andrew Shaffer
+
+    Luka Kakad
 
 
 
